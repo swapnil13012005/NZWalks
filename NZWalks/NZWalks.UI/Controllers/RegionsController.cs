@@ -1,43 +1,42 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using NZWalks.UI.Models;
 using NZWalks.UI.Models.DTO;
-using System.Text;
-using System.Text.Json;
+using System.Net.Http.Json;
 
 namespace NZWalks.UI.Controllers
 {
     public class RegionsController : Controller
     {
         private readonly IHttpClientFactory httpClientFactory;
+        private readonly string apiBaseUrl;
 
-        public RegionsController(IHttpClientFactory httpClientFactory)
+        public RegionsController(IHttpClientFactory httpClientFactory, IConfiguration configuration)
         {
             this.httpClientFactory = httpClientFactory;
+            apiBaseUrl = configuration["ApiSettings:BaseUrl"] ?? "https://localhost:7070/";
+        }
+
+        private HttpClient CreateApiClient()
+        {
+            var client = httpClientFactory.CreateClient();
+            client.BaseAddress = new Uri(apiBaseUrl);
+            return client;
         }
 
         [HttpGet]
         public async Task<IActionResult> Index()
         {
-            List<RegionDto> response = new List<RegionDto>();
-
             try
             {
-                //Get all regions from web API
-                var client = httpClientFactory.CreateClient();
-
-                var httpResponseMessage = await client.GetAsync("https://localhost:7070/api/regions");
-
-                httpResponseMessage.EnsureSuccessStatusCode();
-
-                response.AddRange(await httpResponseMessage.Content.ReadFromJsonAsync<IEnumerable<RegionDto>>());
+                var client = CreateApiClient();
+                var regions = await client.GetFromJsonAsync<List<RegionDto>>("api/regions");
+                return View(regions ?? new List<RegionDto>());
             }
-            catch (Exception ex)
+            catch (HttpRequestException)
             {
-                //Log the exception
-                throw;
+                ModelState.AddModelError(string.Empty, "Could not connect to the NZWalks API. Please check that the API is running.");
+                return View(new List<RegionDto>());
             }
-
-            return View(response);
         }
 
         [HttpGet]
@@ -47,90 +46,114 @@ namespace NZWalks.UI.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Add(AddRegionViewModel model)
         {
-            var client = httpClientFactory.CreateClient();
-
-            var httpRequestMessage = new HttpRequestMessage()
+            if (!ModelState.IsValid)
             {
-                Method = HttpMethod.Post,
-                RequestUri = new Uri("https://localhost:7070/api/regions"),
-                Content = new StringContent(JsonSerializer.Serialize(model), Encoding.UTF8, "application/json")
-            };
-
-            var httpResponseMessage = await client.SendAsync(httpRequestMessage);
-            httpResponseMessage.EnsureSuccessStatusCode();
-
-            var response = await httpResponseMessage.Content.ReadFromJsonAsync<RegionDto>();
-
-            if(response is not null)
-            {
-                return RedirectToAction("Index","Regions");
+                return View(model);
             }
 
-            return View();
+            try
+            {
+                var client = CreateApiClient();
+                var response = await client.PostAsJsonAsync("api/regions", model);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    return RedirectToAction(nameof(Index));
+                }
+
+                ModelState.AddModelError(string.Empty, "The region could not be added. Check your access and the submitted details.");
+            }
+            catch (HttpRequestException)
+            {
+                ModelState.AddModelError(string.Empty, "Could not connect to the NZWalks API.");
+            }
+
+            return View(model);
         }
 
         [HttpGet]
         public async Task<IActionResult> Edit(Guid id)
         {
-            var client = httpClientFactory.CreateClient();
-
-            var response = await client.GetFromJsonAsync<RegionDto>($"https://localhost:7070/api/regions/{id.ToString()}");
-
-            if(response is not null)
+            if (id == Guid.Empty)
             {
-                return View(response);
+                return NotFound();
             }
 
-            return View(null);
+            try
+            {
+                var client = CreateApiClient();
+                var region = await client.GetFromJsonAsync<RegionDto>($"api/regions/{id}");
+
+                return region == null ? NotFound() : View(region);
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Could not connect to the NZWalks API.");
+            }
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit(RegionDto request)
         {
-            var client = httpClientFactory.CreateClient();
-
-            var httpRequestMesssage = new HttpRequestMessage()
+            if (!ModelState.IsValid)
             {
-                Method = HttpMethod.Put,
-                RequestUri = new Uri($"https://localhost:7070/api/regions/{request.Id}"),
-                Content = new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json")
-
-            };
-
-            var httpResponseMessage = await client.SendAsync(httpRequestMesssage);
-            httpResponseMessage.EnsureSuccessStatusCode();
-
-            var response = await httpResponseMessage.Content.ReadFromJsonAsync<RegionDto>();
-
-            if(response is not null)
-            {
-                return RedirectToAction("Edit", "Regions");
+                return View(request);
             }
 
-            return View();
+            try
+            {
+                var client = CreateApiClient();
+                var response = await client.PutAsJsonAsync($"api/regions/{request.Id}", request);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    return RedirectToAction(nameof(Edit), new { id = request.Id });
+                }
+
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    return NotFound();
+                }
+
+                ModelState.AddModelError(string.Empty, "The region could not be updated. Check your access and the submitted details.");
+            }
+            catch (HttpRequestException)
+            {
+                ModelState.AddModelError(string.Empty, "Could not connect to the NZWalks API.");
+            }
+
+            return View(request);
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Delete(RegionDto request)
         {
             try
             {
-                var client = httpClientFactory.CreateClient();
+                var client = CreateApiClient();
+                var response = await client.DeleteAsync($"api/regions/{request.Id}");
 
-                var httpResponseMessage = await client.DeleteAsync($"https://localhost:7070/api/regions/{request.Id}");
+                if (response.IsSuccessStatusCode)
+                {
+                    return RedirectToAction(nameof(Index));
+                }
 
-                httpResponseMessage.EnsureSuccessStatusCode();
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    return NotFound();
+                }
 
-                return RedirectToAction("Index", "Regions");
+                return StatusCode((int)response.StatusCode, "The region could not be deleted.");
             }
-            catch (Exception ex)
+            catch (HttpRequestException)
             {
-                //console
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Could not connect to the NZWalks API.");
             }
-
-            return View("Edit");
         }
     }
 }
