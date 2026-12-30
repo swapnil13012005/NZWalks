@@ -1,0 +1,7 @@
+# Use this workspace to collaborate
+workspace:
+  id: 6d20cd71-4ae5-447a-823e-3dc4132201a4
+
+localResources:
+  specs:
+    - ../NZWalks/NZWalks.API/obj/Debug/net11.0/EndpointInfo/NZWalks.API.json

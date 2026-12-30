@@ -1,0 +1,10 @@
+.vs/
+.vscode/
+
+**/bin/
+**/obj/
+**/Logs/
+
+*.user
+*.suo
+*.userprefs

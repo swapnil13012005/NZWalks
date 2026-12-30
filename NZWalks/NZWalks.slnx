@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="NZWalks.API/NZWalks.API.csproj" />
+  <Project Path="NZWalks.UI/NZWalks.UI.csproj" Id="76b8a2a7-642d-4f33-a77e-006822e56d0e" />
+</Solution>
