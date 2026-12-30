@@ -1,7 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.VisualBasic;
 using NZWalks.API.Models.DTO;
 using NZWalks.API.Repositories;
 
@@ -12,79 +10,73 @@ namespace NZWalks.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly UserManager<IdentityUser> userManager;
+        private readonly RoleManager<IdentityRole> roleManager;
         private readonly ITokenRepository tokenRepository;
 
-        public AuthController(UserManager<IdentityUser> userManager, ITokenRepository tokenRepository)
+        public AuthController(
+            UserManager<IdentityUser> userManager,
+            RoleManager<IdentityRole> roleManager,
+            ITokenRepository tokenRepository)
         {
             this.userManager = userManager;
+            this.roleManager = roleManager;
             this.tokenRepository = tokenRepository;
         }
 
-        //POST: /api/Auth/Register
-        [HttpPost]
-        [Route("Register")]
-        public async Task<IActionResult> Register([FromBody] RegisterRequestDto registerRequestDto)
+        [HttpPost("Register")]
+        public async Task<IActionResult> Register([FromBody] RegisterRequestDto request)
         {
-            var identityUser = new IdentityUser
+            var user = new IdentityUser
             {
-                UserName = registerRequestDto.Username,
-                Email = registerRequestDto.Username
+                UserName = request.Username,
+                Email = request.Username
             };
 
-            var identityResult = await userManager.CreateAsync(identityUser, registerRequestDto.Password);
+            var result = await userManager.CreateAsync(user, request.Password);
 
-            if (identityResult.Succeeded)
+            if (!result.Succeeded)
             {
-                //Add Roles to this User
-                if(registerRequestDto.Roles != null && registerRequestDto.Roles.Any())
-                {
-                    identityResult = await userManager.AddToRolesAsync(identityUser, registerRequestDto.Roles);
+                return BadRequest(result.Errors.Select(error => error.Description));
+            }
 
-                    if (identityResult.Succeeded)
-                    {
-                        return Ok("User Was Registered! Please Login.");
-                    }
+            const string defaultRole = "Reader";
+
+            if (!await roleManager.RoleExistsAsync(defaultRole))
+            {
+                var roleResult = await roleManager.CreateAsync(new IdentityRole(defaultRole));
+
+                if (!roleResult.Succeeded)
+                {
+                    await userManager.DeleteAsync(user);
+                    return StatusCode(StatusCodes.Status500InternalServerError, "Could not create the default user role.");
                 }
             }
 
-            return BadRequest("Something went wrong...");
+            var addRoleResult = await userManager.AddToRoleAsync(user, defaultRole);
+
+            if (!addRoleResult.Succeeded)
+            {
+                await userManager.DeleteAsync(user);
+                return StatusCode(StatusCodes.Status500InternalServerError, addRoleResult.Errors.Select(error => error.Description));
+            }
+
+            return Ok("User registered successfully. Please login.");
         }
 
-        // POST: /api/Auth/Login
-        [HttpPost]
-        [Route("Login")]
-        public async Task<IActionResult> Login([FromBody] LoginRequestDto loginRequestDto)
+        [HttpPost("Login")]
+        public async Task<IActionResult> Login([FromBody] LoginRequestDto request)
         {
-            var user = await userManager.FindByEmailAsync(loginRequestDto.Username);
+            var user = await userManager.FindByEmailAsync(request.Username);
 
-            if(user != null)
+            if (user == null || !await userManager.CheckPasswordAsync(user, request.Password))
             {
-                var checkPasswordResult = await userManager.CheckPasswordAsync(user, loginRequestDto.Password);
-
-                if (checkPasswordResult)
-                {
-                    // Get Roles for this user
-                    var roles = await userManager.GetRolesAsync(user);
-
-                    if (roles != null)
-                    {
-                        // Create Token
-
-                        var jwtToken = tokenRepository.CreateJWTToken(user, roles.ToList());
-
-                        var response = new LoginResponseDto
-                        {
-                            JwtToken = jwtToken
-                        };
-
-                        return Ok(response);
-
-                    }
-                }
+                return Unauthorized("Username or password is incorrect.");
             }
 
-            return BadRequest("Username or Password incorrect");
+            var roles = await userManager.GetRolesAsync(user);
+            var jwtToken = tokenRepository.CreateJWTToken(user, roles.ToList());
+
+            return Ok(new LoginResponseDto { JwtToken = jwtToken });
         }
-        
     }
 }
