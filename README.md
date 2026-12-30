@@ -1,6 +1,6 @@
 # NZWalks
 
-NZWalks is a .NET solution for exploring walking trails in New Zealand. The main application contains an ASP.NET Core Web API backed by SQL Server and an ASP.NET Core MVC site that consumes the API. The repository also includes a small, independent API versioning sample.
+NZWalks is a .NET solution for exploring walking trails in New Zealand. It contains an ASP.NET Core Web API backed by SQL Server and an ASP.NET Core MVC site that consumes the API.
 
 ## Projects
 
@@ -8,7 +8,6 @@ NZWalks is a .NET solution for exploring walking trails in New Zealand. The main
 | --- | --- |
 | `NZWalks/NZWalks.API` | REST API for regions, walks, authentication, and image uploads. Uses Entity Framework Core with SQL Server. |
 | `NZWalks/NZWalks.UI` | MVC web application. Its Regions pages call the NZWalks API. |
-| `Web-API-Versioning/Web-API-Versioning.API` | Standalone in-memory countries API demonstrating URL path versions `v1` and `v2`. |
 
 ## Requirements
 
@@ -18,7 +17,7 @@ NZWalks is a .NET solution for exploring walking trails in New Zealand. The main
 
 ## Get started
 
-Clone the repository and restore the main solution:
+Clone the repository and restore the solution:
 
 ```powershell
 git clone https://github.com/swapnil13012005/NZWalks.git
@@ -26,9 +25,20 @@ cd NZWalks
 dotnet restore .\NZWalks\NZWalks.slnx
 ```
 
-### Configure the database
+### Configure the database and JWT key
 
-The API reads its SQL Server connection strings from `NZWalks/NZWalks.API/appsettings.json`. Update `DefaultConnection` and `NZWalksAuthConnectionString` if your SQL Server instance or authentication method differs from the defaults.
+Update the SQL Server connection strings in `NZWalks/NZWalks.API/appsettings.json` if your SQL Server instance or authentication method differs from the defaults.
+
+The JWT signing key is intentionally not stored in source control. Configure it with .NET user-secrets for local development:
+
+```powershell
+cd .\NZWalks\NZWalks.API
+ dotnet user-secrets init
+ dotnet user-secrets set "Jwt:Key" "replace-with-a-random-secret-of-at-least-32-bytes"
+cd ..\..
+```
+
+Use a different, securely generated key in production through the `Jwt__Key` environment variable. Never commit the real key. The issuer and audience are configured in appsettings.
 
 Apply the included migrations to create the walks and authentication databases:
 
@@ -51,7 +61,7 @@ Start the API in one terminal:
 dotnet run --project .\NZWalks\NZWalks.API\NZWalks.API.csproj --launch-profile https
 ```
 
-The API listens on `https://localhost:7070` (and redirects HTTP requests from port `5180` to HTTPS). In Development, Swagger UI is available at [https://localhost:7070/](https://localhost:7070/).
+The API listens on `https://localhost:7070`. In Development, Swagger UI is available at [https://localhost:7070/](https://localhost:7070/).
 
 Start the MVC site in a second terminal:
 
@@ -59,41 +69,30 @@ Start the MVC site in a second terminal:
 dotnet run --project .\NZWalks\NZWalks.UI\NZWalks.UI.csproj --launch-profile http
 ```
 
-Open [http://localhost:5272/Regions](http://localhost:5272/Regions) to view and manage regions. The UI currently calls the API at `https://localhost:7070`, so start the API with the HTTPS profile as shown above. On first use, trust the local ASP.NET Core development HTTPS certificate if prompted:
+Open [http://localhost:5272/Regions](http://localhost:5272/Regions). The UI API base URL is configurable through `ApiSettings:BaseUrl` in the UI appsettings file. On first use, trust the local ASP.NET Core development HTTPS certificate if prompted:
 
 ```powershell
 dotnet dev-certs https --trust
 ```
 
-## Main API routes
+## Authentication and authorization
 
-The API uses JSON for its resource endpoints unless otherwise noted. Browse the Swagger UI while the API is running for request and response schemas.
+Register with `POST /api/auth/register` and sign in with `POST /api/auth/login`. Public registration always assigns the `Reader` role; clients cannot choose their own roles. Region and walk reads are public. Creating, updating, and deleting regions or walks, and uploading images, require a JWT for a user with the `Writer` role. Grant the Writer role only to trusted accounts through a controlled administrative process.
+
+Passwords must be at least eight characters and include uppercase, lowercase, and a digit. JWT signing key must be supplied through user-secrets or environment configuration.
+
+## Main API routes
 
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/regions` | List regions |
 | `GET` | `/api/regions/{id}` | Get a region |
-| `POST` | `/api/regions` | Create a region |
-| `PUT` | `/api/regions/{id}` | Update a region |
-| `DELETE` | `/api/regions/{id}` | Delete a region |
-| `POST` | `/api/auth/register` | Register a user |
+| `POST` | `/api/regions` | Create a region (Writer) |
+| `PUT` | `/api/regions/{id}` | Update a region (Writer) |
+| `DELETE` | `/api/regions/{id}` | Delete a region (Writer) |
+| `POST` | `/api/auth/register` | Register a Reader account |
 | `POST` | `/api/auth/login` | Sign in and receive a JWT |
-| `POST` | `/api/images/upload` | Upload a JPG, JPEG, or PNG image (up to 10 MB) |
-| `GET`, `POST`, `PUT`, `DELETE` | `/api/walks` | Walk resource endpoints |
+| `POST` | `/api/images/upload` | Upload a validated JPG, JPEG, or PNG image up to 10 MB (Writer) |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/walks` | Walk resource endpoints (writes require Writer) |
 
-The walks list endpoint currently contains an explicit exception in its implementation and will return an error until that code is removed or replaced.
-
-## API versioning sample
-
-The countries API is a separate project and does not use the NZWalks database. Run it from the repository root:
-
-```powershell
-dotnet run --project .\Web-API-Versioning\Web-API-Versioning.API\Web-API-Versioning.API.csproj --launch-profile https
-```
-
-It listens on `https://localhost:7111` (HTTP port `5153`). Example routes:
-
-- `GET /api/v1/countries` and `GET /api/v1/countries/{id}`
-- `GET /api/v2/countries` and `GET /api/v2/countries/{id}`
-
-Swagger UI is available at `/swagger` in Development.
+Walk list pagination defaults to 20 items and allows a maximum page size of 100.
