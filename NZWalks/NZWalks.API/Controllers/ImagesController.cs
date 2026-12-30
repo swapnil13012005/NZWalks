@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NZWalks.API.Models.Domain;
 using NZWalks.API.Models.DTO;
@@ -10,6 +10,8 @@ namespace NZWalks.API.Controllers
     [ApiController]
     public class ImagesController : ControllerBase
     {
+        private const long MaxFileSize = 10 * 1024 * 1024;
+        private static readonly string[] AllowedExtensions = { ".jpg", ".jpeg", ".png" };
         private readonly IImageRepository imageRepository;
 
         public ImagesController(IImageRepository imageRepository)
@@ -17,49 +19,66 @@ namespace NZWalks.API.Controllers
             this.imageRepository = imageRepository;
         }
 
-        // POST:  /api/Images/Upload
-        [HttpPost]
-        [Route("Upload")]
+        [HttpPost("Upload")]
+        [Authorize(Roles = "Writer")]
+        [RequestSizeLimit(MaxFileSize)]
         public async Task<IActionResult> Upload([FromForm] ImageUploadRequestDto request)
         {
-            ValidateFileUpload(request);
-
-            if (ModelState.IsValid)
+            if (request?.File == null || request.File.Length == 0)
             {
-                // convert DTO to Domain Model
-                var imageDomainModel = new Image
-                {
-                    File = request.File,
-                    FileExtension = Path.GetExtension(request.File.FileName),
-                    FileSizeInBytes = request.File.Length,
-                    FileName = request.FileName,
-                    FileDescription = request.FileDescription
-                };
-
-
-                // User repository to upoad image
-                await imageRepository.Upload(imageDomainModel);
-
-                return Ok(imageDomainModel);
-
+                return BadRequest("Please select a non-empty image file.");
             }
 
-            return BadRequest(ModelState);
+            if (request.File.Length > MaxFileSize)
+            {
+                return BadRequest("Image size must not exceed 10 MB.");
+            }
+
+            var extension = Path.GetExtension(request.File.FileName).ToLowerInvariant();
+
+            if (!AllowedExtensions.Contains(extension))
+            {
+                return BadRequest("Only JPG, JPEG, and PNG files are supported.");
+            }
+
+            if (string.IsNullOrWhiteSpace(request.FileName))
+            {
+                return BadRequest("Image name is required.");
+            }
+
+            if (!await HasValidImageSignature(request.File, extension))
+            {
+                return BadRequest("The uploaded file is not a valid JPG, JPEG, or PNG image.");
+            }
+
+            var image = new Image
+            {
+                File = request.File,
+                FileExtension = extension,
+                FileSizeInBytes = request.File.Length,
+                FileName = Guid.NewGuid().ToString("N"),
+                FileDescription = request.FileDescription
+            };
+
+            await imageRepository.Upload(image);
+            return Ok(image);
         }
 
-        private void ValidateFileUpload(ImageUploadRequestDto request)
+        private static async Task<bool> HasValidImageSignature(IFormFile file, string extension)
         {
-            var allowedExtensions = new string[] { ".jpg", ".jpeg", ".png" };
+            var header = new byte[8];
 
-            if(!allowedExtensions.Contains(Path.GetExtension(request.File.FileName)))
+            await using var stream = file.OpenReadStream();
+            var bytesRead = await stream.ReadAsync(header.AsMemory(0, header.Length));
+
+            if (extension == ".png")
             {
-                ModelState.AddModelError("file", "Unsupported file extension");
+                byte[] pngSignature = { 137, 80, 78, 71, 13, 10, 26, 10 };
+                return bytesRead == pngSignature.Length && header.SequenceEqual(pngSignature);
             }
 
-            if(request.File.Length > 10485760)
-            {
-                ModelState.AddModelError("file", "File size is more than 10MB,please upload a smaller size file....");
-            }
+            return bytesRead >= 3 &&
+                   header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
         }
     }
 }
