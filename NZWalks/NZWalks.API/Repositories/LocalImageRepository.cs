@@ -1,4 +1,4 @@
-﻿using NZWalks.API.Data;
+using NZWalks.API.Data;
 using NZWalks.API.Models.Domain;
 
 namespace NZWalks.API.Repositories
@@ -9,7 +9,8 @@ namespace NZWalks.API.Repositories
         private readonly IHttpContextAccessor httpContextAccessor;
         private readonly NZWalksDbContext dbContext;
 
-        public LocalImageRepository(IWebHostEnvironment webHostEnvironment,
+        public LocalImageRepository(
+            IWebHostEnvironment webHostEnvironment,
             IHttpContextAccessor httpContextAccessor,
             NZWalksDbContext dbContext)
         {
@@ -17,28 +18,45 @@ namespace NZWalks.API.Repositories
             this.httpContextAccessor = httpContextAccessor;
             this.dbContext = dbContext;
         }
+
         public async Task<Image> Upload(Image image)
         {
             var imageDirectory = Path.Combine(webHostEnvironment.ContentRootPath, "Images");
             Directory.CreateDirectory(imageDirectory);
-            var localFilePath = Path.Combine(imageDirectory, $"{image.FileName}{image.FileExtension}");
 
-            // Upload image to local path
-            using var stream = new FileStream(localFilePath, FileMode.Create);
-            await image.File.CopyToAsync(stream);
+            var safeFileName = $"{Guid.NewGuid():N}{image.FileExtension.ToLowerInvariant()}";
+            var localFilePath = Path.Combine(imageDirectory, safeFileName);
 
-            // https://localhost:1234/images/image.jpg
+            await using (var stream = new FileStream(localFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await image.File.CopyToAsync(stream);
+            }
 
-            var urlFilePath = $"{httpContextAccessor.HttpContext.Request.Scheme}://{httpContextAccessor.HttpContext.Request.Host}{httpContextAccessor.HttpContext.Request.PathBase}/Images/{image.FileName}{image.FileExtension}";
+            var request = httpContextAccessor.HttpContext?.Request;
+            if (request == null)
+            {
+                File.Delete(localFilePath);
+                throw new InvalidOperationException("The current HTTP request is unavailable.");
+            }
 
-            image.FilePath = urlFilePath;
+            image.FileName = Path.GetFileNameWithoutExtension(safeFileName);
+            image.FilePath = $"{request.Scheme}://{request.Host}{request.PathBase}/Images/{safeFileName}";
 
-            // Add the Image to Images table
-            await dbContext.Images.AddAsync(image);
-            await dbContext.SaveChangesAsync();
+            try
+            {
+                await dbContext.Images.AddAsync(image);
+                await dbContext.SaveChangesAsync();
+                return image;
+            }
+            catch
+            {
+                if (File.Exists(localFilePath))
+                {
+                    File.Delete(localFilePath);
+                }
 
-            return image;
-            
+                throw;
+            }
         }
     }
 }
