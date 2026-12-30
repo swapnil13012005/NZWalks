@@ -1,5 +1,5 @@
-﻿using AutoMapper;
-using Microsoft.AspNetCore.Http;
+using AutoMapper;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NZWalks.API.CustomActionFilters;
 using NZWalks.API.Models.Domain;
@@ -8,12 +8,10 @@ using NZWalks.API.Repositories;
 
 namespace NZWalks.API.Controllers
 {
-    // /api/walks
     [Route("api/[controller]")]
     [ApiController]
     public class WalksController : ControllerBase
     {
-
         private readonly IMapper mapper;
         private readonly IWalkRepository walkRepository;
 
@@ -23,70 +21,57 @@ namespace NZWalks.API.Controllers
             this.walkRepository = walkRepository;
         }
 
-        //CREATE Walk
-        //POST: /api/Walks
         [HttpPost]
+        [Authorize(Roles = "Writer")]
         [ValidateModel]
-
         public async Task<IActionResult> Create([FromBody] AddWalkRequestDto addWalkRequestDto)
         {
-            // Map DTO to Domain Model    
             var walkDomainModel = mapper.Map<Walk>(addWalkRequestDto);
-
             await walkRepository.CreateAsync(walkDomainModel);
+            var response = mapper.Map<WalkDto>(walkDomainModel);
 
-            // Map Domain Model to DTO 
-            return Ok(mapper.Map<WalkDto>(walkDomainModel));
-
+            return CreatedAtAction(nameof(GetById), new { id = response.Id }, response);
         }
 
-
-        //GET Walks
-        //GET: /api/Walks?filterOn=Name&filterQuery=Track&sortBy=Name&isAscending=true&pageNumber=1&pageSize=10
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] string? filterOn, [FromQuery] string? filterQuery, 
-                                                [FromQuery] string? sortBy, [FromQuery] bool? isAscending,
-                                                [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 1000)
+        public async Task<IActionResult> GetAll(
+            [FromQuery] string? filterOn,
+            [FromQuery] string? filterQuery,
+            [FromQuery] string? sortBy,
+            [FromQuery] bool? isAscending,
+            [FromQuery] int pageNumber = 1,
+            [FromQuery] int pageSize = 20)
         {
-            var WalksDomainModel = await walkRepository.GetAllAsync(filterOn,filterQuery,sortBy,isAscending ?? true,
-                pageNumber,pageSize);
+            if (pageNumber < 1 || pageSize < 1 || pageSize > 100)
+            {
+                return BadRequest("pageNumber must be at least 1 and pageSize must be between 1 and 100.");
+            }
 
-            // Create an exception
-            throw new Exception("This is a new Exception");
+            var walks = await walkRepository.GetAllAsync(
+                filterOn, filterQuery, sortBy, isAscending ?? true, pageNumber, pageSize);
 
-            //Map Domain Model to DTO
-            return Ok(mapper.Map<List<WalkDto>>(WalksDomainModel));
+            return Ok(mapper.Map<List<WalkDto>>(walks));
         }
 
-        // GET Walks by Id
-        // GET: /api/Walks/{id}
-        [HttpGet]
-        [Route("{id:Guid}")]
+        [HttpGet("{id:Guid}")]
         public async Task<IActionResult> GetById([FromRoute] Guid id)
         {
             var walkDomainModel = await walkRepository.GetByIdAsync(id);
 
-            if(walkRepository == null)
+            if (walkDomainModel == null)
             {
                 return NotFound();
             }
 
-            // Map Domain Model to DTO
             return Ok(mapper.Map<WalkDto>(walkDomainModel));
-
         }
 
-        //UPDATE Walk by Id
-        //PUT: /api/Walks/{id}
-        [HttpPut]
-        [Route("{id:Guid}")]
+        [HttpPut("{id:Guid}")]
+        [Authorize(Roles = "Writer")]
         [ValidateModel]
-
-        public async Task<IActionResult> Update([FromRoute] Guid id,UpdateWalkRequestDto updateWalkRequestDto)
+        public async Task<IActionResult> Update([FromRoute] Guid id, [FromBody] UpdateWalkRequestDto updateWalkRequestDto)
         {
-            //Map Dto to Doamin Model
             var walkDomainModel = mapper.Map<Walk>(updateWalkRequestDto);
-
             walkDomainModel = await walkRepository.UpdateAsync(id, walkDomainModel);
 
             if (walkDomainModel == null)
@@ -94,24 +79,21 @@ namespace NZWalks.API.Controllers
                 return NotFound();
             }
 
-            //MAP Domain Model To DTO
             return Ok(mapper.Map<WalkDto>(walkDomainModel));
         }
 
-        // Delete a Walk by Id
-        // DELETE: /api/Walks/{Id}
-        [HttpDelete]
-        [Route("{id:Guid}")]
+        [HttpDelete("{id:Guid}")]
+        [Authorize(Roles = "Writer")]
         public async Task<IActionResult> Delete([FromRoute] Guid id)
         {
-            var deletedWalkDomainModel = await walkRepository.DeleteAsync(id);
-            if(deletedWalkDomainModel == null)
+            var deletedWalk = await walkRepository.DeleteAsync(id);
+
+            if (deletedWalk == null)
             {
                 return NotFound();
             }
 
-            // Map Domain Model to DTO
-            return Ok(mapper.Map<WalkDto>(deletedWalkDomainModel));
+            return Ok(mapper.Map<WalkDto>(deletedWalk));
         }
     }
 }
